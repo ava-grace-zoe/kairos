@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""从仓库直接运行，也可通过软链接安装。"""
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent / "archive"))
+from main import main
+
+sys.exit(main())

@@ -11,6 +11,7 @@ skills/              Agent Skills（遵循开放 Agent Skills 规范）
 ├── forge-workspace/  创建和扩展带文档、前后端、数据库及测试的完整工程
 ├── git-commit/       按逻辑拆分并提交代码变更
 ├── grill-me/         一次追问一个关键问题，检验已有判断
+├── archive/          手动调用本地工具归档、校验和读取会话
 ├── personal-memo/    使用 SQLite 管理个人备忘录，支持分类、关键词和时间检索
 ├── progress-manager/ 保存/恢复会话工作进度
 ├── retrospective/    复盘会话，选择改进方式，维护全局与项目规则
@@ -35,11 +36,16 @@ npx skills add ava-grace-zoe/kairos --skill progress-manager
 
 安装后的触发方式取决于助手和技能的调用策略。在 Codex 中，使用 `$grill-me` 显式启动追问。
 
+## 会话归档
+
+[kairos-archive（会话归档工具）](docs/archive/index.md) · 读取 Codex、Google Antigravity 命令行（agy）与桌面端、DeepSeek Harness（dsh）的本地会话，按计划保存对话、工具文字和附件，报告未能核对的内容。
+
 ## 可用 Skills
 
 | Skill | 说明 |
 |-------|------|
 | `agent-facing-design` | 设计、审查和改进面向 Agent 的工具与文档 |
+| [`archive`](docs/archive/index.md) | 用 `$archive` 归档、校验或读取指定会话。需先[安装本地归档工具](docs/archive/runbook.md#安装与使用) |
 | [`experiment`](docs/experiment/index.md) | 设计和复核实验，用小样本验证对照条件、数据采集和判分，再决定是否扩大样本 |
 | [`forge-workspace`](docs/forge-workspace/index.md) | 工程铸造：初始化 pnpm 全栈工作区，新增前端、后端或共享包；当前通过本地路径安装 |
 | `git-commit` | 将工作区变更拆分为原子提交，遵循约定式提交规范（Conventional Commits） |
