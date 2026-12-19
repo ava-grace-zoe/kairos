@@ -278,10 +278,14 @@ def summary(m, chain):
         counts.update({k: v["count"] for k, v in part["streams"].items()})
         for issue in part["issues"]:
             item = dict(issue)
-            if issue["issue"] == "unverified_source_version":
-                item["version"] = part.get("cli_version")
-            if issue["issue"] == "unverified_host_version":
-                item["version"] = part.get("host_version")
+            # 旧清单仍保留当时的诊断，读取时按现行规则区分观察与缺口。
+            if item["issue"] in {
+                "unverified_source_version",
+                "unverified_host_version",
+                "source_version_unavailable",
+                "snapshot_only_content",
+            }:
+                item["level"] = 0
             issues.append(item)
     aborted = {
         (key, loc) for part in chain for key, loc in part.get("interrupted_calls", [])
@@ -300,7 +304,7 @@ def summary(m, chain):
             issues.append(
                 dict(
                     issue="source_missing_tool_output",
-                    level=1,
+                    level=0,
                     location=loc,
                     occurrences=1,
                 )
@@ -401,7 +405,7 @@ def execute(args):
             sid = m["session"]
             src = sources(h)
             require(sid in src, "missing_source")
-            parts, _ = build(h, sid, src, version(h), args.attach)
+            parts, _ = build(h, sid, src, m.get("host_version"), args.attach)
             a = parts[-1][0]
             require(a.meta == m, "source_or_adapter_changed")
         return dict(
@@ -431,7 +435,7 @@ def execute(args):
         host = args.harness
         root = plan_root(args.root)
     paths = sources(host)
-    ver = version(host)
+    ver = plan.get("host_version") if cmd == "write" else version(host)
     guardians = paths.guardians if host == "codex" else set()
     if cmd == "scan":
         rows = [
@@ -632,7 +636,13 @@ def execute(args):
     )
     if cmd == "plan" and items:
         data = encode(
-            dict(harness=host, items=items, root=str(root), source=str(source(host)))
+            dict(
+                harness=host,
+                host_version=ver,
+                items=items,
+                root=str(root),
+                source=str(source(host)),
+            )
         )
         path = root / "plans" / (digest(data) + ".json")
         publish(path, data)
@@ -679,7 +689,7 @@ def main():
             sub.add_argument(
                 "--include-context",
                 action="store_true",
-                help="补读仅在压缩快照找到的内容",
+                help="补读压缩快照独有内容和环境上下文",
             )
             sub.add_argument("--include-tools", action="store_true")
             sub.add_argument("--location", type=int)

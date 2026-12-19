@@ -1,5 +1,9 @@
 """核对 Codex 的界面事件和压缩历史，只复用已读取的前文证据。"""
 
+import re
+import xml.etree.ElementTree as ET
+
+from delivery import ToolImages
 from model import Gap, digest, encode
 
 
@@ -11,6 +15,7 @@ def signature(role, blocks):
 
 class Evidence:
     def __init__(self):
+        self.images = ToolImages()
         self.messages = set()
         self.context = set()
         self.previous = None
@@ -72,7 +77,7 @@ class Evidence:
         if marker in self.context:
             return
         self.context.add(marker)
-        a.issue("snapshot_only_content", 1)
+        a.issue("snapshot_only_content", 0)
         a.emit(
             "context",
             role=role,
@@ -89,3 +94,63 @@ class Evidence:
                     [digest(cid.encode()), loc]
                 )
         self.pending.clear()
+        self.images = ToolImages()
+
+
+SKILL_HEADER = re.compile(
+    r"<skill>\s*<name>[^<>\r\n]+</name>\s*<path>/[^<>\r\n]*/SKILL\.md</path>"
+)
+PROJECT_HEADER = re.compile(
+    r"# AGENTS\.md instructions for /[^\r\n]*\r?\n\s*<INSTRUCTIONS>"
+)
+
+
+def instruction_context(text):
+    """只归类单个完整指令块。正文可以包含 Markdown，不访问其中的路径。"""
+    for header, tag in ((SKILL_HEADER, "skill"), (PROJECT_HEADER, "INSTRUCTIONS")):
+        match = header.match(text)
+        end = f"</{tag}>"
+        if match and text.endswith(end):
+            body = text[match.end() : -len(end)]
+            return bool(body.strip()) and f"<{tag}>" not in body and end not in body
+    return False
+
+
+def environment_context(text):
+    """只识别独立的已知环境字段，混入正文、声明或未知标签时保留复核。"""
+    if not text.startswith("<environment_context>") or "<!" in text or "<?" in text:
+        return False
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return False
+    children = {
+        "environment_context": {
+            "cwd",
+            "shell",
+            "current_date",
+            "timezone",
+            "filesystem",
+            "subagents",
+        },
+        "filesystem": {"workspace_roots", "permission_profile"},
+        "workspace_roots": {"root"},
+        "permission_profile": {"file_system"},
+        "subagents": {"agent"},
+    }
+    attrs = {"permission_profile": {"type"}, "file_system": {"type"}, "agent": {"name"}}
+    for node in root.iter():
+        if (node.tail or "").strip() or set(node.attrib) - attrs.get(node.tag, set()):
+            return False
+        if any(c.tag not in children.get(node.tag, ()) for c in node):
+            return False
+        body = (node.text or "").strip()
+        if node.tag == "subagents" and body:
+            if not all(
+                re.fullmatch(r"- [\w./-]+: [\w.-]+", line.strip())
+                for line in body.splitlines()
+            ):
+                return False
+        elif body and (node.tag in children or node.tag in attrs or "\n" in body):
+            return False
+    return len(root) > 0

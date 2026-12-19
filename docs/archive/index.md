@@ -2,7 +2,7 @@
 
 ## 概述
 
-准备清理本地会话时，先独立保存双方发言、工具文字记录、本人上传和智能体交付的文件。支持 Codex、Google Antigravity 命令行（`agy`）和桌面端（`antigravity`）、DeepSeek Harness（`dsh`）的本地会话。先看[安装与使用](runbook.md#安装与使用)。
+准备清理本地会话时，先独立保存双方发言、工具文字记录、会话自带的上传和交付附件。外部文件只保留引用，不备份项目。支持 Codex、Google Antigravity 命令行（`agy`）和桌面端（`antigravity`）、DeepSeek Harness（`dsh`）的本地会话。先看[安装与使用](runbook.md#安装与使用)。
 
 | 目标 | 阅读入口 |
 |---|---|
@@ -22,7 +22,7 @@
 skills/archive/SKILL.md      手动调用入口
 skills/archive/agents/openai.yaml  禁止隐式调用
 scripts/kairos-archive       可执行入口
-scripts/archive/             main.py、model.py、store.py、views.py、current.py、history.py、evidence.py、codex.py、agy.py、dsh.py
+scripts/archive/             main.py、model.py、store.py、views.py、current.py、history.py、evidence.py、delivery.py、codex.py、agy.py、dsh.py
 tests/archive/test_archive.py  隔离回归
 docs/archive/
 ├── design.md    目标、保留策略、格式与风险
@@ -33,11 +33,14 @@ docs/archive/
 ## 工作流程
 
 1. 本人指定宿主及会话范围，智能体调用程序扫描、预估占用并查看缺口。
-2. Codex 先按会话索引和历史边界补齐共享前缀。程序只读提取，分开压缩对话与工具记录，按文件内容去重，逐份回读核对，切换当前入口，再回收无依赖的旧段。
+2. Codex 先按会话索引和历史边界补齐共享前缀，再从同轮已读取的工具记录中匹配正文嵌图。见[补存与例外](runbook.md#codex-补存与例外)。程序只读提取，分开压缩对话与工具记录，按文件内容去重，逐份回读核对，切换当前入口，再回收无依赖的旧段。
 3. 报告异常时保留来源。智能体按样本定位、修复并重测。涉及新的信息取舍由本人决定。
 4. 本人确认归档范围后自行处理原件。以后凭清单路径读取会话，或导出对话和附件。
 
 ## 当前进度
+
+- [x] 记录版本信息，按会话自身的内容缺口提醒，保留有证据的正文嵌图和可单独读取的环境上下文
+- [x] [独立技能和项目指令归入上下文，补回的助手文字按原位置显示](runbook.md#codex-补存与例外)
 
 - [x] 按项目和会话的固定入口浏览，按内容识别附件扩展名，支持旧库重建
 - [x] 在原消息中显示可打开的附件路径、大小和来源，导出时保留相对路径
@@ -53,4 +56,4 @@ docs/archive/
 
 ## 已知问题
 
-体积试算不含最终的附件集合。只有路径时无法证明文件仍是原交付版本。宿主升级即使不改变字段名，也可能改变字段含义。通过校验仍不等于可以在原宿主恢复运行。
+体积试算不含最终的附件集合。仅有外部路径时保留原文，不保证目标文件仍能打开。宿主升级即使不改变字段名，也可能改变字段含义。通过校验仍不等于可以在原宿主恢复运行。

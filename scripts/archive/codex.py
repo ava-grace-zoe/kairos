@@ -5,7 +5,7 @@ import json
 import re
 
 from model import Archive, Gap
-from evidence import Evidence
+from evidence import Evidence, environment_context, instruction_context
 from store import require, digest, reader
 
 SKIP = {
@@ -116,7 +116,10 @@ def event(a, d):
             cid = item.get("id")
             if not cid or not a.calls[cid]:
                 a.issue("independent_tool_event", 0)
-                a.tool("event", cid, record=process_media(a, item))
+                record = process_media(a, item)
+                if t == "McpToolCall":
+                    a.evidence.images.capture(a.pos, item, record)
+                a.tool("event", cid, record=record)
             else:
                 a.tool(
                     "status",
@@ -191,8 +194,6 @@ def parse(a, x):
             "cli_version",
         ]:
             a.meta[key] = d.get(key)
-        if not d.get("cli_version") or d["cli_version"] != "0.178.0-alpha.5":
-            a.issue("unverified_source_version", 1)
         if d.get("thread_source") == "guardian_review":
             a.meta["thread_source"] = "guardian_review"
         return "header"
@@ -247,11 +248,20 @@ def parse(a, x):
             and len(blocks) == 1
             and WRAPPER.match(blocks[0].get("text", "").strip())
         ):
-            # 包装与用户文字可能混在一条记录里，保留待复核。
-            a.visible.add((role, digest(blocks[0]["text"].strip().encode())))
-            a.issue("review_injection", 1)
-            a.emit("unknown", reason="possible_injection", record=d)
-            return "possible_injection"
+            text = blocks[0]["text"].strip()
+            a.visible.add((role, digest(text.encode())))
+            if environment_context(text):
+                source = "environment_context"
+            elif instruction_context(text):
+                source = "instruction_context"
+                a.issue(source, 0)
+            else:
+                # 包装与用户文字可能混在一条记录里，保留待复核。
+                a.issue("review_injection", 1)
+                a.emit("unknown", reason="possible_injection", record=d)
+                return "possible_injection"
+            a.emit("context", role=role, blocks=blocks, source=source)
+            return source
         a.message(role, blocks, d.get("phase"))
         return role
     if k == "tool_search_output" or k in CALLS or k.removesuffix("_output") in CALLS:
@@ -264,6 +274,7 @@ def parse(a, x):
                 value = [
                     a.block(b, "tool") if isinstance(b, dict) else b for b in value
                 ]
+                a.evidence.images.output(a.pos, d, value)
             d = dict(d, output=value)
         elif k != "tool_search_call" and not isinstance(
             d.get("input" if k == "custom_tool_call" else "arguments"), str
@@ -291,6 +302,7 @@ def parse(a, x):
                 a.evidence.pending.pop(cid, None)
             else:
                 a.evidence.pending[cid] = a.pos
+                a.evidence.images.request(cid, d)
         a.tool("output" if out else "request", cid, record=d)
         return k
     if k in (
@@ -330,8 +342,6 @@ def chunks(catalog, chain, ver):
                     if start:
                         for k in ("cli_version", "cwd", "timestamp"):
                             a.meta[k] = head.get(k)
-                        if head.get("cli_version") != "0.178.0-alpha.5":
-                            a.issue("unverified_source_version", 1)
                 a.pos = base + n
                 a.time = None
                 sha.update(line)

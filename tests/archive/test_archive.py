@@ -296,13 +296,21 @@ class ArchiveTest(Fixture):
                 + "\n"
             )
         (self.home / "codex").write_text("#!/bin/sh\necho 999.0\n")
-        row = self.write(self.plan(1), 1)
+        self.path.write_text(self.path.read_text().replace("0.178.0-alpha.5", "0.99.0"))
+        plan = self.plan()
+        (self.home / "codex").write_text("#!/bin/sh\necho 1000.0\n")
+        row = self.write(plan)
         self.assertEqual(row["counts"]["dialogue"], 4)
-        self.assertIn("unverified_host_version", str(row["issues"]))
+        self.assertEqual(row["issues"], [])
         m = Path(row["manifest"])
+        meta = json.loads(m.read_text())
+        self.assertEqual(
+            (meta["host_version"], meta["cli_version"]), ("999.0", "0.99.0")
+        )
+        self.call("verify", "--manifest", m, "--compare-source")
         tools = m.parent / "tools.jsonl.zst"
         tools.write_bytes(b"corrupt")
-        self.assertIn("答复", self.call("read", "--manifest", m, code=1))
+        self.assertIn("答复", self.call("read", "--manifest", m))
         self.call("verify", "--manifest", m, code=2)
         self.call("read", "--manifest", m, "--include-tools", code=2)
 
@@ -458,24 +466,24 @@ class AgyTest(Fixture):
                     "insert into conversation_summaries values(?,?,?)",
                     (SID, app, json.dumps(paths)),
                 )
-        row = self.write(self.plan(1), 1)
+        row = self.write(self.plan())
         self.assertEqual(
             json.loads(Path(row["manifest"]).read_text())["workspaces"], ["/a b", "/c"]
         )
         self.assertEqual(len(row["project_manifests"]), 2)
         for path in row["project_manifests"]:
-            self.call("verify", "--manifest", path, code=1)
+            self.call("verify", "--manifest", path)
 
     def test_wal_and_shared(self):
         codex = self.write(self.plan())
         db = self.db()
-        row = self.write(self.plan(1), 1)
+        row = self.write(self.plan())
         self.assertEqual(row["reused_bytes"], len(IMAGE))
         self.assertEqual(row["counts"], {"dialogue": 2, "tools": 2})
         path = row["manifest"]
-        self.call("verify", "--manifest", path, "--compare-source", code=1)
+        self.call("verify", "--manifest", path, "--compare-source")
         db.close()
-        text = self.call("read", "--manifest", path, "--include-tools", code=1)
+        text = self.call("read", "--manifest", path, "--include-tools")
         self.assertIn("问题", text)
         self.assertIn("回答", text)
         self.assertIn("xyz", text)
@@ -512,17 +520,17 @@ class AgyTest(Fixture):
         self.addCleanup(other.close)
         db.backup(other)
         self.host = "antigravity"
-        p = self.plan(1)
-        row = self.write(p, 1)
+        p = self.plan()
+        row = self.write(p)
         self.assertEqual(row["attachments"], 1)
-        self.call("verify", "--manifest", row["manifest"], "--compare-source", code=1)
+        self.call("verify", "--manifest", row["manifest"], "--compare-source")
         log.write_text("改变")
         self.assertEqual(self.write(p, 2)["error"], "stale_plan")
         upload.unlink()
         self.plan(2)
         self.assertIn(
             "完整工具结果",
-            self.call("read", "--manifest", row["manifest"], "--include-tools", code=1),
+            self.call("read", "--manifest", row["manifest"], "--include-tools"),
         )
         private = self.home / "secret"
         private.write_bytes(IMAGE)
@@ -693,6 +701,10 @@ class HistoryTest(Fixture):
         self.assertFalse((self.root / "sessions").exists())
 
     def test_grouped_checks(self):
+        self.rows.append(
+            msg("user", "<environment_context>混有用户正文</environment_context>")
+        )
+        self.fixture()
         other = str(uuid.uuid4())
         self.path.with_name("rollout-" + other + ".jsonl").write_text(
             self.path.read_text().replace(SID, other)
@@ -721,9 +733,10 @@ class HistoryTest(Fixture):
         self.branch(child, SID, prefix, 3, "分支")
         parent = self.write(self.plan())
         self.call("verify", "--manifest", parent["manifest"])
-        branch = self.call("plan", "--harness", "codex", "--session", child, code=1)
+        branch = self.call("plan", "--harness", "codex", "--session", child)
+        self.assertEqual(branch["agent_tasks"], [])
         self.assertEqual(
-            branch["agent_tasks"][0]["issue"], "source_missing_tool_output"
+            branch["sessions"][0]["observations"]["source_missing_tool_output"], 1
         )
 
     def test_index_selects_active_segment(self):
@@ -753,6 +766,221 @@ class EvidenceTest(Fixture):
         with self.path.open("a") as f:
             f.write(json.dumps(dict(type=kind, payload=payload)) + "\n")
 
+    def test_environment_context(self):
+        env = "<environment_context><cwd>/work</cwd><shell>zsh</shell></environment_context>"
+        self.append("response_item", msg("user", env))
+        m = self.write(self.plan())["manifest"]
+        self.assertNotIn(env, self.call("read", "--manifest", m))
+        self.assertIn(env, self.call("read", "--manifest", m, "--include-context"))
+        for t in [
+            env + "帮我分析",
+            env.replace("<cwd>", "用户原话<cwd>"),
+            env.replace("cwd", "unknown"),
+            env[:-2],
+        ]:
+            self.append("response_item", msg("user", t))
+        row = self.write(self.plan(1), 1)
+        self.assertEqual(row["issues"][0]["issue"], "review_injection")
+        self.assertEqual(row["issues"][0]["occurrences"], 4)
+        self.assertEqual(row["counts"]["unknown"], 4)
+
+    def test_instruction_context(self):
+        skill = (
+            "<skill>\n<name>example</name>\n<path>/work/example/SKILL.md</path>\n"
+            "# 测试\n输入 A & B\n</skill>"
+        )
+        project = "# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>\n项目规范\n</INSTRUCTIONS>"
+        for text in (skill, project):
+            self.append("response_item", msg("user", text))
+        row = self.write(self.plan())
+        self.assertEqual(row["observations"]["instruction_context"], 2)
+        self.assertEqual(row["issues"], [])
+        m = row["manifest"]
+        self.call("verify", "--manifest", m, "--compare-source")
+        default = self.call("read", "--manifest", m)
+        full = self.call("read", "--manifest", m, "--include-context")
+        for text in (skill, project):
+            self.assertNotIn(text, default)
+            self.assertEqual(full.count(text), 1)
+        mixed = [
+            skill + "\n继续处理",
+            project + "\n我的问题",
+            skill + "\n正文\n" + skill,
+            project.replace("\n\n", "\n正文\n"),
+            skill.removesuffix("</skill>"),
+            "<skill>用户原话</skill>",
+        ]
+        for text in mixed:
+            self.append("response_item", msg("user", text))
+        row = self.write(self.plan(1), 1)
+        self.assertEqual(row["issues"][0]["issue"], "review_injection")
+        self.assertEqual(row["issues"][0]["occurrences"], len(mixed))
+        self.assertEqual(row["counts"]["unknown"], len(mixed))
+
+    def show(self, cid, path, image=IMG):
+        self.append(
+            "response_item",
+            dict(
+                type="function_call",
+                call_id=cid,
+                name="view_image",
+                arguments=json.dumps(dict(path=path)),
+            ),
+        )
+        self.append(
+            "response_item",
+            dict(type="function_call_output", call_id=cid, output=[image]),
+        )
+
+    def test_inline_delivery(self):
+        path = str(self.home / "截图.png")
+        Path(path).write_bytes(b"new file")
+        self.show("before", path)
+        self.append(
+            "response_item", msg("assistant", f"[定位]({path})  `![示例]({path})`")
+        )
+        self.assertEqual(self.write(self.plan())["attachments"], 2)
+        self.append("response_item", msg("assistant", f"![截图](<{path}>)"))
+        row = self.write(self.plan())
+        self.assertEqual(row["attachments"], 3)
+        m = row["manifest"]
+        self.call("verify", "--manifest", m, "--compare-source")
+        self.path.unlink()
+        Path(path).unlink()
+        out = self.home / "export"
+        self.call("read", "--manifest", m, "--export-dir", out)
+        last = json.loads((out / "attachments.json").read_text())[-1]
+        self.assertEqual(last["name"], path)
+        self.assertEqual((out / last["path"]).read_bytes(), IMAGE)
+        self.assertIn("正文嵌图", (out / "conversation.txt").read_text())
+
+    def test_ambiguous_and_stale_images(self):
+        self.show("older", "/tmp/old.png")
+        self.append("event_msg", dict(type="task_complete"))
+        self.show("one", "/tmp/x.png")
+        self.show(
+            "two",
+            "/tmp/x.png",
+            dict(type="input_image", image_url="data:image/png;base64,YWJj"),
+        )
+        self.append(
+            "response_item",
+            msg(
+                "assistant",
+                "![旧](/tmp/old.png) ![冲突](/tmp/x.png) ![无](/tmp/absent.png)",
+            ),
+        )
+        row = self.write(self.plan(1), 1)
+        self.assertEqual(row["attachments"], 2)
+        self.assertEqual(row["issues"][0]["issue"], "inline_image_unresolved")
+        self.assertEqual(row["issues"][0]["occurrences"], 1)
+        self.assertEqual(row["observations"]["local_reference"], 2)
+
+    def test_ordered_batch(self):
+        code = (
+            'const base="/tmp";const files=["a.png","b.png"];'
+            'const rs=await Promise.all(files.map(path=>tools.view_image({path:`${base}/${path}`,detail:"high"})));'
+            "for(const r of rs) image(r.image_url);"
+        )
+        self.append(
+            "response_item",
+            dict(type="custom_tool_call", name="exec", call_id="batch", input=code),
+        )
+        self.append(
+            "response_item",
+            dict(
+                type="custom_tool_call_output",
+                call_id="batch",
+                output=[
+                    IMG,
+                    dict(type="input_image", image_url="data:image/png;base64,YWJj"),
+                ],
+            ),
+        )
+        self.append("response_item", msg("assistant", "![第二张](/tmp/b.png)"))
+        row = self.write(self.plan())
+        self.assertEqual(row["attachments"], 3)
+        self.assertEqual(
+            json.loads(Path(row["manifest"]).read_text())["attachments"][-1]["bytes"], 3
+        )
+
+    def test_labelled_batch_requires_matching_paths(self):
+        code = (
+            'const paths=["/tmp/a.png"]; for (const p of paths) {'
+            'const r = await tools.view_image({path:p,detail:"high"});'
+            "text(p); image(r.image_url); }"
+        )
+        for cid, label in [("valid", "/tmp/a.png"), ("wrong", "/tmp/b.png")]:
+            self.append(
+                "response_item",
+                dict(type="custom_tool_call", name="exec", call_id=cid, input=code),
+            )
+            self.append(
+                "response_item",
+                dict(
+                    type="custom_tool_call_output",
+                    call_id=cid,
+                    output=[dict(type="text", text=label), IMG],
+                ),
+            )
+        self.append(
+            "response_item", msg("assistant", "![图一](/tmp/a.png) ![图二](/tmp/b.png)")
+        )
+        row = self.write(self.plan(1), 1)
+        self.assertEqual(row["issues"][0]["occurrences"], 1)
+        self.assertEqual(row["attachments"], 3)
+        self.assertEqual(
+            json.loads(Path(row["manifest"]).read_text())["attachments"][-1]["name"],
+            "/tmp/a.png",
+        )
+
+    def test_screenshot_requires_same_variable(self):
+        for var in ["shot", "other"]:
+            code = (
+                "const shot = await tab.screenshot({fullPage:false});\n"
+                f'await fsPromises.writeFile("/tmp/{var}.png",shot);\n'
+                f"await nodeRepl.emitImage({var});"
+            )
+            item = dict(
+                id=var,
+                type="McpToolCall",
+                server="node_repl",
+                tool="js",
+                status="completed",
+                arguments=dict(code=code),
+                result=dict(content=[IMG]),
+            )
+            self.append("event_msg", dict(type="item_completed", item=item))
+        self.append(
+            "response_item",
+            msg("assistant", "![截图](/tmp/shot.png) ![不匹配](/tmp/other.png)"),
+        )
+        row = self.write(self.plan(1), 1)
+        self.assertEqual(row["issues"][0]["issue"], "inline_image_unresolved")
+        self.assertEqual(row["issues"][0]["occurrences"], 1)
+        self.assertEqual(row["observations"]["inline_image_saved"], 1)
+        self.assertEqual(
+            json.loads(Path(row["manifest"]).read_text())["attachments"][-1]["name"],
+            "/tmp/shot.png",
+        )
+
+    def test_delivery_without_bytes(self):
+        path = self.home / "报告.docx"
+        path.write_bytes(b"outside")
+        text = (
+            f'[下载报告]({path}) :codex-file-citation{{path="{path}" purpose="output"}} '
+            "[下载](sandbox:/files/a) ![截图](/absent.png)"
+        )
+        self.append("response_item", msg("assistant", text))
+        plan = self.plan()
+        path.unlink()
+        row = self.write(plan)
+        self.assertEqual(row["observations"]["local_reference"], 4)
+        self.assertEqual(row["attachments"], 2)
+        self.assertEqual(row["issues"], [])
+        self.assertIn(text, self.call("read", "--manifest", row["manifest"]))
+        self.call("verify", "--manifest", row["manifest"], "--compare-source")
+
     def test_snapshot_evidence(self):
         other = msg("user", "仅在快照")
         other["content"].append(
@@ -760,14 +988,15 @@ class EvidenceTest(Fixture):
         )
         for _ in range(2):
             self.append("compacted", dict(replacement_history=[self.rows[0], other]))
-        row = self.write(self.plan(1), 1)
+        row = self.write(self.plan())
+        self.assertEqual(row["observations"]["snapshot_only_content"], 1)
         self.assertEqual(row["counts"]["context"], 1)
         self.assertEqual(row["attachments"], 3)
         manifest = row["manifest"]
-        self.call("verify", "--manifest", manifest, "--compare-source", code=1)
+        self.call("verify", "--manifest", manifest, "--compare-source")
         self.path.unlink()
-        self.assertNotIn("仅在快照", self.call("read", "--manifest", manifest, code=1))
-        text = self.call("read", "--manifest", manifest, "--include-context", code=1)
+        self.assertNotIn("仅在快照", self.call("read", "--manifest", manifest))
+        text = self.call("read", "--manifest", manifest, "--include-context")
         self.assertEqual(text.count("仅在快照"), 1)
         self.assertIn("原始时间未知", text)
         self.assertEqual(text.count("原话"), 1)
@@ -842,7 +1071,7 @@ class EvidenceTest(Fixture):
             "response_item",
             dict(type="function_call", name="test", arguments="{}", call_id="new"),
         )
-        self.plan(1)
+        self.plan()
         self.append("event_msg", dict(type="turn_aborted", reason="cancelled"))
         row = self.write(self.plan())
         self.assertEqual(row["observations"]["interrupted_tool"], 1)
@@ -856,19 +1085,31 @@ class EvidenceTest(Fixture):
             "response_item",
             dict(type="function_call", name="wait", arguments="{}", call_id="later"),
         )
-        plan = self.plan(1)
-        first = self.write(plan, 1)
-        self.assertEqual(first["issues"][0]["issue"], "source_missing_tool_output")
-        self.assertEqual(first["issues"][0]["location"], 10)
-        self.assertEqual(self.plan(1), plan)
-        self.assertEqual(self.write(plan, 1)["added_bytes"], 0)
-        self.call("verify", "--manifest", first["manifest"], "--compare-source", code=1)
+        plan = self.plan()
+        first = self.write(plan)
+        self.assertEqual(first["issues"], [])
+        self.assertEqual(first["observations"]["source_missing_tool_output"], 1)
+        self.assertIn(
+            "later",
+            self.call(
+                "read",
+                "--manifest",
+                first["manifest"],
+                "--include-tools",
+                "--location",
+                "10",
+            ),
+        )
+        self.assertEqual(self.plan(), plan)
+        self.assertEqual(self.write(plan)["added_bytes"], 0)
+        self.call("verify", "--manifest", first["manifest"], "--compare-source")
         self.append(
             "response_item",
             dict(type="function_call_output", call_id="later", output="done"),
         )
         self.assertEqual(self.write(plan, 2)["error"], "stale_plan")
         second = self.write(self.plan())
+        self.assertNotIn("source_missing_tool_output", second["observations"])
         self.assertEqual(first["manifest"], second["manifest"])
         self.assertNotEqual(first["snapshot"], second["snapshot"])
         self.assertGreater(second["reclaimed_bytes"], 0)
@@ -964,10 +1205,28 @@ class EvidenceTest(Fixture):
                 ),
             )
         self.append("response_item", msg("user", "回应"))
-        row = self.write(self.plan(1), 1)
-        out = self.call("read", "--manifest", row["manifest"], code=1)
+        row = self.write(self.plan())
+        self.assertEqual(row["observations"]["event_only_message"], 1)
+        self.assertEqual(row["issues"], [])
+        self.call("verify", "--manifest", row["manifest"], "--compare-source")
+        out = self.call("read", "--manifest", row["manifest"])
         self.assertEqual(out.count("更正"), 1)
+        self.assertEqual(out.count("单独提问"), 1)
         self.assertLess(out.index("单独提问"), out.index("回应"))
+
+    def test_incomplete_agent_message(self):
+        for block in [dict(type="Text", text=" "), dict(type="unknown", text="问")]:
+            self.append(
+                "event_msg",
+                dict(
+                    type="item_completed",
+                    item=dict(type="AgentMessage", content=[block]),
+                ),
+            )
+        row = self.write(self.plan(2), 2)
+        self.assertEqual(row["issues"][0]["issue"], "check_mirror_blocks")
+        self.assertEqual(row["issues"][0]["occurrences"], 2)
+        self.assertNotIn("event_only_message", row["observations"])
 
     def test_local_image(self):
         self.append("response_item", msg("user", "说明", True))

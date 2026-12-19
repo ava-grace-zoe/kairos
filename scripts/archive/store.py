@@ -275,6 +275,10 @@ def render(rows, paths):
         if "role" in r:
             if r.get("source") == "replacement_history":
                 stamp += " [压缩快照，原始时间未知]"
+            if r.get("source") == "environment_context":
+                stamp += " [宿主环境上下文]"
+            if r.get("source") == "instruction_context":
+                stamp += " [技能或项目指令]"
             if r.get("source") == "item_completed":
                 stamp += " [界面完成事件]"
             yield stamp + " " + r["role"] + "\n"
@@ -290,6 +294,8 @@ def render(rows, paths):
                 )
                 if b.get("evidence") == "explicit_copy":
                     source = "手动补件"
+                elif b.get("evidence") == "inline_tool_image":
+                    source = f"正文嵌图 {b['name']}，工具返回位置 {b['tool_location']}"
                 elif r.get("phase") == "generated":
                     source = "助手生成"
                     generated[(r["location"], b["sha256"])] = path

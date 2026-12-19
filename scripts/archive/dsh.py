@@ -204,7 +204,7 @@ def parse(a, t, d, sidecar, seq):
         )
     elif t in EVENTS:
         if t == "deliverables/presented" and d["files"]:
-            a.issue("delivery_path_only", 1)
+            a.issue("delivery_path_only", 0)
         a.tool("event", d.get("callId"), name=t, record=d)
     else:
         raise Gap("unknown_dsh_event")

@@ -225,7 +225,7 @@ def step(a, typ, status, payload):
             full_output=full,
         )
         if not val and not r[4] and not full:
-            a.issue("missing_output", 1)
+            a.issue("missing_output", 0)
 
     elif typ == 17:
         error = fields(one(d, 3))
@@ -300,7 +300,6 @@ def load(a, path, sidecar):
         a.issue("workspace_index_unavailable", 1)
     a.brain = path.parent.parent / "brain" / a.meta["session"]
     a.sidecar = sidecar
-    a.issue("source_version_unavailable", 1)
     # 在私有临时目录重建只读快照，避免在源目录生成共享内存文件。
     require(not Path(str(path) + "-journal").exists(), "active_journal")
     h = hashlib.sha256()

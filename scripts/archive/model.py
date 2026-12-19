@@ -3,8 +3,9 @@
 import base64
 import hashlib
 import json
-import re
 from collections import Counter, defaultdict
+
+from delivery import local_links
 
 
 def encode(obj):
@@ -25,8 +26,8 @@ class Archive:
     def __init__(self, host, sid, version):
         self.meta = dict(
             format=1,
-            adapter=1 if host in ("dsh", "antigravity") else 3,
-            policy=1,
+            adapter={"codex": 5, "agy": 3, "antigravity": 1, "dsh": 1}[host],
+            policy=2,
             harness=host,
             session=sid,
             host_version=version,
@@ -44,16 +45,6 @@ class Archive:
         self.visible = set()
         self.mirrors = []
         self.completed = []
-        if (
-            version
-            != {
-                "codex": "0.178.0-alpha.5",
-                "agy": "1.5.32",
-                "antigravity": "2.41.1",
-                "dsh": "0.2.2-rc.5",
-            }[host]
-        ):
-            self.issue("unverified_host_version", 1)
 
     def issue(self, code, level=2, where=None, **details):
         item = self.issues.setdefault(
@@ -89,10 +80,8 @@ class Archive:
         text = "".join(b.get("text", "") for b in blocks).strip()
         if text:
             self.visible.add((role, digest(text.encode())))
-            if role == "assistant" and re.search(
-                r"!?\[[^\]]*\]\((?:sandbox:|file:|/|~/)[^)]*\)", text
-            ):
-                self.issue("local_link_needs_review", 1)
+            if role == "assistant":
+                local_links(self, text, blocks)
 
     def media(self, raw, mime, name, role):
         if not raw:
@@ -177,7 +166,7 @@ class Archive:
                 self.streams["dialogue"][-1].update(
                     source="item_completed", message_id=mid
                 )
-                self.issue("event_only_message", 1)
+                self.issue("event_only_message", 0)
             rows = sorted(
                 (r for records in self.streams.values() for r in records),
                 key=lambda r: (r["location"], r["seq"]),
@@ -228,7 +217,7 @@ class Archive:
                     and self.results[cid] == 0
                     and not any(i["level"] >= 2 for i in self.issues.values())
                 ):
-                    self.issue("source_missing_tool_output", 1, where=where)
+                    self.issue("source_missing_tool_output", 0, where=where)
                 else:
                     self.issue("unpaired_tool", 2, where=where)
         if "segment" not in self.meta and not self.streams.get("dialogue"):
