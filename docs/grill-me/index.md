@@ -6,6 +6,8 @@
 
 例如，输入「`$grill-me` 我想给所有用户默认开启每日摘要」。首轮可以问「如果取消摘要，用户最可能错过哪件重要的事？」。如果回答是「只是想提高打开率」，下一轮应检验打开率与用户收益的关系，发送时间可以暂缓讨论。
 
+[追问规则](../../skills/grill-me/SKILL.md) · [Codex 调用策略](../../skills/grill-me/agents/openai.yaml) · [设计取舍](design.md)
+
 ## 文件结构
 
 ```text
@@ -16,8 +18,6 @@ docs/grill-me/
 ├── design.md
 └── index.md
 ```
-
-[追问规则](../../skills/grill-me/SKILL.md) · [Codex 调用策略](../../skills/grill-me/agents/openai.yaml) · [设计取舍](design.md)
 
 ## 工作流程
 

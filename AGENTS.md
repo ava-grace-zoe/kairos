@@ -76,6 +76,8 @@ npx skills remove -g <skill-name>
 
 ## 文档规范
 
+新增、修改、移动或删除项目文档前，阅读[文档导航约定](docs/doc-nav/index.md#kairos-的导航约定)。完成后在根目录运行 `bun run check:docs`。
+
 - 文档统一放在 `docs/` 目录下
 - 每个 skill 对应一个同名目录：`docs/<skill-name>/`
 - `index.md` 为必选入口文档，用于总览与导航

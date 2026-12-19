@@ -5,6 +5,8 @@
     "link:dev": "npx skills add ./skills -g -y",
     "check:skill-boundaries": "bash scripts/check-skill-boundaries.sh",
     "test:skill-boundaries": "bash scripts/test-skill-boundaries.sh",
+    "check:docs": "skills/doc-nav/scripts/kairos-doc-nav check --nav 'README.md#可用-skills' --nav 'docs/*/index.md#概述' --exclude docs/template --exclude skills --exclude tests --exclude mcps",
+    "test:docs": "python3 -B -m unittest discover -s tests/doc-nav -v",
     "test:forge": "vitest run tests/forge-workspace",
     "test:forge:smoke": "bash scripts/smoke-forge-workspace.sh",
     "test:memo": "bash tests/personal-memo/sqlite-cli.sh",

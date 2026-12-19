@@ -1,0 +1,4 @@
+interface:
+  display_name: "文档导航检查"
+  short_description: "检查任务入口、孤儿文档和失效链接，把可重复的检查接入项目"
+  default_prompt: "用 $doc-nav 检查这个仓库的文档导航，列出找不到的手册和断链。"

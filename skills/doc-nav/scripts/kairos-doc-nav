@@ -1,0 +1,63 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["markdown-it-py==4.0.0", "github-slugger==0.0.3", "mdurl==0.1.2"]
+# ///
+"""从 Kairos 检查、接入或更新项目文档导航。"""
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import docs_lint
+import project
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="kairos-doc-nav", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {project.VERSION}")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("guide", help="阅读完整规范和示例，无需接入项目")
+    for name, help_text in [
+        ("check", "只读检查，未接入也可用"),
+        ("init", "接入已有项目，保存导航参数"),
+        ("update", "按本机模板升级受管内容"),
+    ]:
+        cmd = commands.add_parser(name, help=help_text)
+        cmd.add_argument("root", nargs="?", type=Path, default=Path.cwd(), help="项目根目录")
+        if name != "update":
+            cmd.add_argument("--entry", help="根入口，默认 README.md")
+            cmd.add_argument("--nav", action="append", help="文件#锚点或整页，* 匹配单层，可重复")
+            cmd.add_argument("--exclude", action="append", help="排除相对文件或目录，可重复")
+            cmd.add_argument("--max-depth", type=int, help="超过此深度时警告，默认 3")
+        if name == "check":
+            cmd.add_argument("--tree", action="store_true", help="显示最短导航路径")
+        else:
+            cmd.add_argument("--dry-run", action="store_true", help="仅显示差异，不写入")
+        if name == "init":
+            cmd.add_argument("--guide", help="项目指南，默认使用根入口")
+
+    args = parser.parse_args()
+    try:
+        if args.command == "guide":
+            print((project.ASSETS / "navigation.md").read_text(encoding="utf-8"), end="")
+            return 0
+        args.root = args.root.resolve(strict=True)
+        if not args.root.is_dir():
+            raise ValueError(f"不是项目目录：{args.root}")
+        state = project.load(args.root)
+        project.configure(args, state)
+        if args.command == "check":
+            return docs_lint.run(args)
+        return project.manage(args, state)
+    except (TypeError, ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"失败：{error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -18,6 +18,8 @@
   - 不涉及 Agent 消费边界的普通代码重构。
   - 需要保存项目进度的场景；这类任务应使用 `progress-manager`。
 
+[操作手册](runbook.md) · [验收案例](cases.md) · [设计取舍](design.md) · [讨论记录](discussion.md) · [变更记录](changelog.md)
+
 ## 文件结构
 
 ```text
