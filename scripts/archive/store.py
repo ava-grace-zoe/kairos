@@ -389,6 +389,8 @@ def archived_prefix(root, segment, end_byte, end_ordinal):
     """源段已移走时，只允许复用唯一命中两个截止位置的已校验快照。"""
     matches = []
     for path in (root / "sessions" / "codex").glob("*/*/manifest.json"):
+        if not HEX.fullmatch(path.parent.name):
+            continue
         m = json.loads(readfile(path))
         if (m.get("segment"), m.get("end_byte"), m.get("end_ordinal")) == (
             segment,

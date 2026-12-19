@@ -87,6 +87,94 @@ class Fixture(unittest.TestCase):
 
 
 class ArchiveTest(Fixture):
+    def test_single_current_and_legacy_migration(self):
+        self.path.write_text(
+            self.path.read_text().replace(
+                '"cli_version"', '"cwd":"/work","cli_version"'
+            )
+        )
+        first = self.write(self.plan())
+        m = Path(first["manifest"])
+        old = m.parent.resolve()
+        view = Path(first["project_manifests"][0])
+        self.assertEqual(m.parent.name, "current")
+        # 模拟只有指纹目录和旧项目链接的归档。
+        m.parent.unlink()
+        view.parent.unlink()
+        legacy = view.parents[1] / first["snapshot"]
+        legacy.symlink_to(os.path.relpath(old, legacy.parent))
+        self.call("verify", "--manifest", legacy / "manifest.json")
+        with self.path.open("a") as f:
+            f.write(
+                json.dumps(dict(type="response_item", payload=msg("user", "继续")))
+                + "\n"
+            )
+        plan = self.plan()
+        self.assertTrue(old.is_dir())
+        second = self.write(plan)
+        self.assertEqual(second["manifest"], first["manifest"])
+        self.assertEqual(second["project_manifests"], first["project_manifests"])
+        self.assertFalse(legacy.is_symlink())
+        self.assertFalse(old.exists())
+        self.assertGreater(second["reclaimed_bytes"], 0)
+        self.assertEqual(len(list(m.parents[1].iterdir())), 2)
+        self.assertEqual(self.write(plan)["added_bytes"], 0)
+        self.assertEqual(self.call("rebuild-views")["snapshots"], 1)
+        self.assertIn("继续", self.call("read", "--manifest", view))
+        self.call("verify", "--manifest", m, "--compare-source")
+
+    def test_switch_failure_keeps_previous(self):
+        import sys
+        from unittest.mock import patch
+        from types import SimpleNamespace
+
+        sys.path.insert(0, str(CLI.parent / "archive"))
+        self.addCleanup(sys.path.pop, 0)
+        import main
+
+        m = Path(self.write(self.plan())["manifest"])
+        before = m.resolve()
+        self.rows.append(msg("user", "待提交的新内容"))
+        self.fixture()
+        plan = Path(self.plan())
+        with patch.dict(os.environ, self.env), patch(
+            "current.os.replace", side_effect=OSError("中断")
+        ):
+            result = main.run(SimpleNamespace(command="write", plan=plan, attach=[]))
+        self.assertEqual(result["exit_code"], 3)
+        self.assertEqual(m.resolve(), before)
+        self.assertEqual(len(list(m.parents[1].iterdir())), 2)
+        self.call("verify", "--manifest", m)
+        self.assertNotIn("待提交的新内容", self.call("read", "--manifest", m))
+        self.write(plan)
+        self.assertIn("待提交的新内容", self.call("read", "--manifest", m))
+
+    def test_protect_old_data(self):
+        m = Path(self.write(self.plan())["manifest"])
+        old = m.resolve()
+        self.rows.append(dict(type="unknown"))
+        self.fixture()
+        self.assertEqual(self.write(self.plan(2), 2)["error"], "incomplete_update")
+        self.rows = self.rows[:-2]
+        self.fixture()
+        self.assertEqual(self.write(self.plan(), 2)["error"], "shorter_history")
+        self.assertEqual(m.resolve(), old)
+        self.call("verify", "--manifest", m)
+
+    def test_cleanup_does_not_remove_user_files(self):
+        m = Path(self.write(self.plan())["manifest"])
+        extra = m.resolve().parent / "note.txt"
+        extra.write_text("保留")
+        self.rows.append(msg("user", "继续"))
+        self.fixture()
+        plan = self.plan()
+        row = self.write(plan, 1)
+        self.assertEqual(row["issues"][-1]["issue"], "cleanup_pending")
+        self.assertEqual(extra.read_text(), "保留")
+        self.call("verify", "--manifest", m, "--compare-source")
+        extra.unlink()
+        self.assertGreater(self.write(plan)["reclaimed_bytes"], 0)
+
     def test_project_views(self):
         self.path.write_text(
             self.path.read_text().replace(
@@ -483,6 +571,34 @@ class HistoryTest(Fixture):
         )
         return file
 
+    def test_update_preserves_pinned_history(self):
+        child = str(uuid.uuid4())
+        prefix = b"".join(self.path.read_bytes().splitlines(True)[:2])
+        self.branch(child, SID, prefix, 2, "分支")
+
+        def write_child():
+            return self.write(
+                self.call("plan", "--harness", "codex", "--session", child)["plan"]
+            )
+
+        parent = self.write(self.plan())
+        branch = write_child()
+        pinned = Path(parent["manifest"]).parents[1] / branch["history_ref"]["snapshot"]
+        self.rows[0] = msg("user", "修订", True)
+        self.fixture()
+        newer = self.write(self.plan())
+        self.assertEqual(newer["manifest"], parent["manifest"])
+        self.assertTrue(pinned.is_dir())
+        self.assertIn("原话", self.call("read", "--manifest", branch["manifest"]))
+        self.assertIn("修订", self.call("read", "--manifest", parent["manifest"]))
+        self.call("rebuild-views")
+        updated = write_child()
+        self.assertEqual(updated["manifest"], branch["manifest"])
+        self.assertFalse(pinned.exists())
+        for m in [updated["manifest"], parent["manifest"]]:
+            self.call("verify", "--manifest", m, "--compare-source")
+            self.assertIn("修订", self.call("read", "--manifest", m))
+
     def test_current_attachment_path(self):
         child = str(uuid.uuid4())
         prefix = b"".join(self.path.read_bytes().splitlines(True)[:2])
@@ -753,8 +869,10 @@ class EvidenceTest(Fixture):
         )
         self.assertEqual(self.write(plan, 2)["error"], "stale_plan")
         second = self.write(self.plan())
-        self.assertNotEqual(first["manifest"], second["manifest"])
-        self.call("verify", "--manifest", first["manifest"], code=1)
+        self.assertEqual(first["manifest"], second["manifest"])
+        self.assertNotEqual(first["snapshot"], second["snapshot"])
+        self.assertGreater(second["reclaimed_bytes"], 0)
+        self.call("verify", "--manifest", first["manifest"])
         self.call("verify", "--manifest", second["manifest"], "--compare-source")
 
     def test_invalid_pair_is_not_missing_output(self):

@@ -8,6 +8,7 @@
 |---|---|
 | 用 `$archive` 归档一条会话或读回档案 | [技能入口](runbook.md#技能入口) |
 | 判断哪些材料保留、哪些省略 | [保留范围](design.md#什么要留下) |
+| 更新已有会话、检查空间回收和失败原因 | [会话更新与回收](runbook.md#会话更新与回收) |
 | 从项目找会话、看附件或迁移旧档案 | [按项目浏览和重建](runbook.md#按项目浏览和重建) |
 | 了解存储结构和后续读取方式 | [数据与接口](design.md#数据与接口) |
 | 复核本机宿主、数据结构和容量依据 | [只读核对](runbook.md#本机证据与只读核对) |
@@ -21,7 +22,7 @@
 skills/archive/SKILL.md      手动调用入口
 skills/archive/agents/openai.yaml  禁止隐式调用
 scripts/kairos-archive       可执行入口
-scripts/archive/             main.py、model.py、store.py、views.py、history.py、evidence.py、codex.py、agy.py、dsh.py
+scripts/archive/             main.py、model.py、store.py、views.py、current.py、history.py、evidence.py、codex.py、agy.py、dsh.py
 tests/archive/test_archive.py  隔离回归
 docs/archive/
 ├── design.md    目标、保留策略、格式与风险
@@ -32,13 +33,13 @@ docs/archive/
 ## 工作流程
 
 1. 本人指定宿主及会话范围，智能体调用程序扫描、预估占用并查看缺口。
-2. Codex 先按会话索引和历史边界补齐共享前缀。程序只读提取，分开压缩对话与工具记录，按文件内容去重，逐份回读核对。
+2. Codex 先按会话索引和历史边界补齐共享前缀。程序只读提取，分开压缩对话与工具记录，按文件内容去重，逐份回读核对，切换当前入口，再回收无依赖的旧段。
 3. 报告异常时保留来源。智能体按样本定位、修复并重测。涉及新的信息取舍由本人决定。
 4. 本人确认归档范围后自行处理原件。以后凭清单路径读取会话，或导出对话和附件。
 
 ## 当前进度
 
-- [x] 按项目和快照浏览，按内容识别附件扩展名，支持旧库重建
+- [x] 按项目和会话的固定入口浏览，按内容识别附件扩展名，支持旧库重建
 - [x] 在原消息中显示可打开的附件路径、大小和来源，导出时保留相对路径
 - [x] 明确首版范围、独立档案与异常处理契约
 - [x] 记录 Codex 容量试算以及 agy 本地目录与数据库结构

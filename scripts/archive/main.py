@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import codex
+import current
 import dsh
 import history
 import store
@@ -343,6 +344,22 @@ def plan_root(path):
 
 def run(args):
     cmd = args.command
+    if cmd == "write":
+        root = plan_root(local(args.plan).parent.parent)
+    elif cmd in ("read", "verify"):
+        root = views.canonical(args.manifest).parents[4]
+    elif cmd in ("rebuild-views", "plan"):
+        root = plan_root(args.root)
+    else:
+        return execute(args)
+    if cmd == "plan" and not root.exists():
+        return execute(args)
+    with current.locked(root, exclusive=cmd in ("write", "rebuild-views")):
+        return execute(args)
+
+
+def execute(args):
+    cmd = args.command
     if cmd == "rebuild-views":
         return views.rebuild(plan_root(args.root))
     if cmd in ("verify", "read"):
@@ -368,6 +385,16 @@ def run(args):
                 store.export(root, chain, rows, dest)
             else:
                 paths = store.attachment_paths(root, chain, manifest.parent)
+                if args.manifest.parent.name == "current":
+                    for entries in paths.values():
+                        for i, path in enumerate(entries):
+                            if path.parent == manifest.parent / "files":
+                                entries[i] = (
+                                    manifest.parent.parent
+                                    / "current"
+                                    / "files"
+                                    / path.name
+                                )
                 sys.stdout.write("".join(store.render(rows, paths)))
         elif args.compare_source:
             h = m["harness"]
@@ -439,7 +466,9 @@ def run(args):
     results = []
     seen = set()
     snapshots = set()
+    updated = {}
     for sid in ids:
+        created = []
         a = streams = None
         row = {"session": sid}
         try:
@@ -489,6 +518,8 @@ def run(args):
             )
             if cmd == "write":
                 require(expected[sid] == row["snapshot"], "stale_plan")
+                owner = root / "sessions" / host / sid
+                previous = current.previous(owner, chain, row["exit_code"])
             size = reused = added = 0
             for a, streams in parts:
                 snap = digest(encode(a.meta))
@@ -509,14 +540,28 @@ def run(args):
                     seen.add(key)
                 if cmd == "write":
                     manifest, n = store.commit(root, a, streams, stable)
+                    if n:
+                        created.append((manifest.parent, a.meta))
                     added += n
             row.update(estimated_bytes=size, reused_bytes=reused)
             if cmd == "write":
                 _, verified, _ = store.resolve(manifest)
-                row.update(views.materialize(root, verified))
-                row.update(manifest=str(manifest), added_bytes=added)
+                row.update(views.materialize(root, verified, stable))
+                created.clear()
+                row.update(
+                    manifest=str(owner / "current" / "manifest.json"),
+                    added_bytes=added,
+                    reclaimed_bytes=0,
+                )
                 if len(chain) == 1:
                     row["net_if_source_removed"] = row["source_bytes"] - added
+                if previous:
+                    views.retire_links(root, owner, previous, chain[-1])
+                    active = {
+                        owner / digest(encode(m)) for m in chain if m["session"] == sid
+                    }
+                    if previous.keys() - active:
+                        updated[owner] = row
             del parts
             items[sid] = row["snapshot"]
         except (
@@ -531,11 +576,38 @@ def run(args):
         ) as e:
             reason, level = error(e)
             row.update(error=reason, exit_code=level)
+            # 未切换入口时只撤销本次新建的段，不能误删复用的段。
+            for path, meta in reversed(created):
+                try:
+                    current.remove_part(path, meta)
+                except (OSError, ValueError):
+                    row["cleanup_pending"] = True
+                    break
             if reason == "identity_or_header_mismatch":
                 row["location"] = 1
         row["retain_source"] = True
         row["retry"] = f"kairos-archive plan --harness {host} --session {sid}"
         results.append(row)
+    reclaimed = 0
+    if updated:
+        try:
+            freed = current.collect(root, updated)
+            reclaimed = sum(freed.values())
+            for owner, row in updated.items():
+                row["reclaimed_bytes"] = freed.get(owner, 0)
+                if "net_if_source_removed" in row:
+                    row["net_if_source_removed"] += row["reclaimed_bytes"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            for row in updated.values():
+                row["issues"].append(
+                    dict(
+                        issue="cleanup_pending",
+                        level=1,
+                        occurrences=1,
+                        reason=error(e)[0],
+                    )
+                )
+                row["exit_code"] = max(row["exit_code"], 1)
     result = dict(
         harness=host,
         host_version=ver,
@@ -566,6 +638,7 @@ def run(args):
         publish(path, data)
         result["plan"] = str(path)
     if cmd == "write":
+        result["reclaimed_bytes"] = reclaimed
         path = root / "reports" / (uuid4().hex + ".json")
         result["report"] = str(path)
         publish(path, encode(result))
