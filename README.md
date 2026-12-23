@@ -10,7 +10,7 @@ skills/              Agent Skills（遵循开放 Agent Skills 规范）
 ├── doc-nav/         检查文档导航、章节锚点与孤儿文档
 ├── experiment/       设计对照实验，复核小样本的采集与判分后再扩跑
 ├── forge-workspace/  创建和扩展带文档、前后端、数据库及测试的完整工程
-├── git-commit/       按逻辑拆分并提交代码变更
+├── git-commit/       拟写提交信息或按意图提交变更
 ├── grill-me/         一次追问一个关键问题，检验已有判断
 ├── archive/          手动调用本地工具归档、校验和读取会话
 ├── personal-memo/    使用 SQLite 管理个人备忘录，支持分类、关键词和时间检索
@@ -50,7 +50,7 @@ npx skills add ava-grace-zoe/kairos --skill progress-manager
 | [`archive`](docs/archive/index.md) | 用 `$archive` 归档、校验或读取指定会话。需先[安装本地归档工具](docs/archive/runbook.md#安装与使用) |
 | [`experiment`](docs/experiment/index.md) | 设计和复核实验，用小样本验证对照条件、数据采集和判分，再决定是否扩大样本 |
 | [`forge-workspace`](docs/forge-workspace/index.md) | 工程铸造：初始化 pnpm 全栈工作区，新增前端、后端或共享包；当前通过本地路径安装 |
-| `git-commit` | 将工作区变更拆分为原子提交，遵循约定式提交规范（Conventional Commits） |
+| [`git-commit`](docs/git-commit/index.md) | 拟写提交信息、规划或执行本地提交 |
 | [`grill-me`](docs/grill-me/index.md) | 通过逐轮追问检验假设、发现反例，澄清影响判断的关键取舍 |
 | [`personal-memo`](docs/personal-memo/index.md) | 使用 SQLite 管理个人备忘录，默认存储在 `~/person.memo.db`，支持增删改查、分类和时间检索 |
 | [`progress-manager`](docs/progress-manager/index.md) | 保存/恢复会话工作进度，用于"保存进度"或"恢复进度/继续上次工作"场景 |
